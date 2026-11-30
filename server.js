@@ -1,7 +1,6 @@
 /**
  * Link Translator Cloud Server (Node.js 18+)
- * Pure Node.js with ZERO external npm dependencies.
- * Ready for 1-click deployment on Render, Railway, Vercel, Glitch, etc.
+ * Matches all frontend routes: /api/translate-url, /api/translate-text, /api/health
  */
 
 const http = require('http');
@@ -9,7 +8,6 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const url = require('url');
-const zlib = require('zlib');
 
 const PORT = process.env.PORT || 8765;
 const WEB_ROOT = path.join(__dirname, 'web');
@@ -17,7 +15,6 @@ const WEB_ROOT = path.join(__dirname, 'web');
 // Translation Cache
 const translationCache = new Map();
 
-// Helper: send JSON response
 function sendJson(res, statusCode, data) {
   const payload = Buffer.from(JSON.stringify(data), 'utf8');
   res.writeHead(statusCode, {
@@ -30,7 +27,6 @@ function sendJson(res, statusCode, data) {
   res.end(payload);
 }
 
-// Helper: parse POST JSON body
 function parseBody(req) {
   return new Promise((resolve, reject) => {
     let body = '';
@@ -52,7 +48,6 @@ function parseBody(req) {
   });
 }
 
-// Helper: Serve static files
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -68,7 +63,6 @@ const MIME_TYPES = {
 
 function serveStatic(req, res, pathname) {
   let relativePath = pathname === '/' ? '/index.html' : pathname;
-  // Prevent directory traversal
   const safePath = path.normalize(relativePath).replace(/^(\.\.[\/\\])+/, '');
   const filePath = path.join(WEB_ROOT, safePath);
 
@@ -94,17 +88,21 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-// Web Fetcher with automatic decompression and realistic headers
 async function fetchWebPage(targetUrl) {
+  let finalUrl = targetUrl;
+  if (!/^https?:\/\//i.test(finalUrl)) {
+    finalUrl = 'https://' + finalUrl;
+  }
+
   const headers = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
     'Accept-Language': 'en-US,en;q=0.9,th;q=0.8',
     'Accept-Encoding': 'gzip, deflate, br',
     'Cache-Control': 'no-cache'
   };
 
-  const resp = await fetch(targetUrl, {
+  const resp = await fetch(finalUrl, {
     headers,
     redirect: 'follow'
   });
@@ -114,10 +112,9 @@ async function fetchWebPage(targetUrl) {
   }
 
   const html = await resp.text();
-  return { html, finalUrl: resp.url };
+  return { html, finalUrl: resp.url || finalUrl };
 }
 
-// Decode HTML Entities
 function decodeHtmlEntities(str) {
   if (!str) return '';
   return str
@@ -131,7 +128,6 @@ function decodeHtmlEntities(str) {
     .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(parseInt(code, 10)));
 }
 
-// Clean Raw Text
 function cleanRawText(str) {
   return decodeHtmlEntities(str || '')
     .replace(/\r/g, ' ')
@@ -141,7 +137,6 @@ function cleanRawText(str) {
     .trim();
 }
 
-// Filter Reader Noise & Settings
 function isNoisyOrSettingText(text) {
   if (!text) return true;
   const t = text.trim().toLowerCase();
@@ -152,7 +147,6 @@ function isNoisyOrSettingText(text) {
   return false;
 }
 
-// Extract Title from HTML
 function extractTitle(html) {
   const ogMatch = html.match(/<meta\s+property=["']og:title["']\s+content=["']([^"']+)["']/i) ||
                   html.match(/<meta\s+content=["']([^"']+)["']\s+property=["']og:title["']/i);
@@ -167,7 +161,6 @@ function extractTitle(html) {
   return 'เนื้อหาจากเว็บไซต์';
 }
 
-// Merge Mid-Sentence Split Novel Lines
 function mergeSplitNovelSentences(paragraphs, blockTags) {
   if (paragraphs.length <= 1) return { paragraphs, blockTags };
 
@@ -211,11 +204,10 @@ function mergeSplitNovelSentences(paragraphs, blockTags) {
   return { paragraphs: mergedParas, blockTags: mergedTags };
 }
 
-// Extract Main Novel Content & Article Elements
 function extractHtmlContent(html) {
   const title = extractTitle(html);
 
-  // Strip script, style, noscript, svg, nav, footer, header
+  // Strip script, style, noscript, svg, nav, footer
   let sanitized = html
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, ' ')
     .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, ' ')
@@ -224,7 +216,7 @@ function extractHtmlContent(html) {
     .replace(/<nav\b[^<]*(?:(?!<\/nav>)<[^<]*)*<\/nav>/gi, ' ')
     .replace(/<footer\b[^<]*(?:(?!<\/footer>)<[^<]*)*<\/footer>/gi, ' ');
 
-  // Prefer article or main content block if available
+  // Prefer article container if substantial
   let contentHtml = sanitized;
   const articleMatches = [...sanitized.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/gi)];
   if (articleMatches.length > 0) {
@@ -239,7 +231,6 @@ function extractHtmlContent(html) {
     }
   }
 
-  // Extract block elements: h1-h6, p, blockquote, li, pre
   const blockRegex = /<(h[1-6]|p|blockquote|pre|li)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
   const rawParas = [];
   const rawTags = [];
@@ -250,11 +241,9 @@ function extractHtmlContent(html) {
     const attributes = match[2];
     const innerHtml = match[3];
 
-    // Check for aria-hidden or setting/panel classes
     if (/aria-hidden=["']true["']/i.test(attributes)) continue;
     if (/class=["'][^"']*(settings|read-panel|config|font-size|toc-container|modal)[^"']*["']/i.test(attributes)) continue;
 
-    // Strip inner HTML tags
     const textOnly = innerHtml.replace(/<[^>]+>/g, ' ');
     const cleaned = cleanRawText(textOnly);
 
@@ -264,7 +253,6 @@ function extractHtmlContent(html) {
     }
   }
 
-  // Deduplicate and merge novel sentences
   const dedupeParas = [];
   const dedupeTags = [];
   for (let i = 0; i < rawParas.length; i++) {
@@ -284,7 +272,6 @@ function extractHtmlContent(html) {
   };
 }
 
-// Extract Prev/Next Chapter Navigation Links
 function extractChapterNav(html, currentUrl) {
   let prevUrl = null;
   let nextUrl = null;
@@ -323,13 +310,12 @@ function extractChapterNav(html, currentUrl) {
     console.error('Error extracting chapter nav:', err);
   }
 
-  return { prevUrl, nextUrl };
+  return { prevUrl: prevUrl || '', nextUrl: nextUrl || '' };
 }
 
-// Google Translate (gtx free batch)
+// Google Translate Batch
 async function translateWithGoogle(texts, targetLang = 'th', sourceLang = 'auto') {
   const results = [];
-
   for (const text of texts) {
     if (!text || !text.trim()) {
       results.push('');
@@ -365,7 +351,6 @@ async function translateWithGoogle(texts, targetLang = 'th', sourceLang = 'auto'
     translationCache.set(cacheKey, translated);
     results.push(translated);
   }
-
   return results;
 }
 
@@ -409,11 +394,10 @@ async function translateWithSimplyTranslate(texts, targetLang = 'th', sourceLang
     translationCache.set(cacheKey, finalVal);
     results.push(finalVal);
   }
-
   return results;
 }
 
-// Groq / Gemini LLM Translation (High literary novel quality)
+// Groq / Gemini Translation
 async function translateWithLLM(texts, apiKey, style = 'novel', glossary = {}) {
   const isGroq = apiKey.startsWith('gsk_');
 
@@ -459,7 +443,6 @@ Translation rules:
     const cleanJson = rawResult.replace(/^```json/i, '').replace(/^```/, '').replace(/```$/, '').trim();
     return JSON.parse(cleanJson);
   } else {
-    // Gemini API
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
     const resp = await fetch(endpoint, {
       method: 'POST',
@@ -483,9 +466,8 @@ Translation rules:
   }
 }
 
-// Apply Glossary Terms to Text
 function applyGlossary(text, glossary) {
-  if (!glossary || Object.keys(glossary).length === 0) return text;
+  if (!text || !glossary || Object.keys(glossary).length === 0) return text;
   let result = text;
   for (const [find, replace] of Object.entries(glossary)) {
     if (!find || !find.trim()) continue;
@@ -500,7 +482,6 @@ const server = http.createServer(async (req, res) => {
   const parsedUrl = url.parse(req.url, true);
   const pathname = parsedUrl.pathname;
 
-  // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
@@ -510,94 +491,196 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  // Health Endpoint
   if (pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, version: '1.0.0-cloud', timestamp: new Date().toISOString() });
+    return sendJson(res, 200, { ok: true, service: 'LinkTranslator-Cloud' });
   }
 
-  // Extract Endpoint
-  if (pathname === '/api/extract' && req.method === 'POST') {
+  // POST /api/translate-url
+  if (pathname === '/api/translate-url' && req.method === 'POST') {
+    const startTime = Date.now();
     try {
       const body = await parseBody(req);
       const targetUrl = (body.url || '').trim();
+      const sourceLang = body.sourceLang || 'auto';
+      const targetLang = body.targetLang || 'th';
+      const mode = body.mode || 'article';
+      const style = body.style || 'novel';
+      const geminiApiKey = (body.geminiApiKey || '').trim();
+      const glossary = body.glossary || {};
+
       if (!targetUrl) {
-        return sendJson(res, 400, { error: 'กรุณาระบุ URL ที่ต้องการดึงเนื้อหา' });
+        return sendJson(res, 400, { error: 'กรุณาวางลิงก์ที่ต้องการแปล' });
       }
 
       const { html, finalUrl } = await fetchWebPage(targetUrl);
       const extracted = extractHtmlContent(html);
       const nav = extractChapterNav(html, finalUrl);
 
-      return sendJson(res, 200, {
-        url: finalUrl,
-        title: extracted.title,
-        paragraphs: extracted.paragraphs,
-        blockTags: extracted.blockTags,
-        nextUrl: nav.nextUrl,
-        prevUrl: nav.prevUrl
-      });
-    } catch (err) {
-      console.error('Extract error:', err);
-      return sendJson(res, 500, { error: err.message || 'เกิดข้อผิดพลาดในการดึงหน้าเว็บ' });
-    }
-  }
-
-  // Translate Endpoint
-  if (pathname === '/api/translate' && req.method === 'POST') {
-    try {
-      const body = await parseBody(req);
-      const paragraphs = body.paragraphs || [];
-      const targetLang = body.targetLang || 'th';
-      const sourceLang = body.sourceLang || 'auto';
-      const style = body.style || 'novel';
-      const apiKey = (body.apiKey || '').trim();
-      const glossary = body.glossary || {};
-
-      if (!Array.isArray(paragraphs) || paragraphs.length === 0) {
-        return sendJson(res, 400, { error: 'ไม่มีข้อความที่ต้องแปล' });
+      if (extracted.paragraphs.length === 0 && !extracted.title) {
+        return sendJson(res, 422, { error: 'ไม่พบข้อความที่สามารถอ่านได้ในหน้าเว็บนี้' });
       }
 
-      let translated = [];
-      let usedService = 'Google Translate';
+      const toTranslate = [];
+      const hasTitle = Boolean(extracted.title);
+      if (hasTitle) toTranslate.push(extracted.title);
+      toTranslate.push(...extracted.paragraphs);
 
-      // 1. Try LLM (Groq / Gemini) if API Key provided
-      if (apiKey) {
+      let translated = [];
+      let engine = 'Google Translate';
+
+      if (geminiApiKey) {
         try {
-          translated = await translateWithLLM(paragraphs, apiKey, style, glossary);
-          usedService = apiKey.startsWith('gsk_') ? 'Groq (Llama-3.3-70B)' : 'Gemini 1.5 Flash';
+          translated = await translateWithLLM(toTranslate, geminiApiKey, style, glossary);
+          engine = geminiApiKey.startsWith('gsk_') ? 'Groq (Llama-3.3-70B)' : 'Gemini 1.5 Flash';
         } catch (llmErr) {
-          console.warn('LLM translate failed, falling back:', llmErr.message);
-          // Fall back to Google
+          console.warn('LLM translate failed, fallback to Google:', llmErr.message);
         }
       }
 
-      // 2. Google Translate with SimplyTranslate fallback
+      if (translated.length === 0) {
+        try {
+          translated = await translateWithGoogle(toTranslate, targetLang, sourceLang);
+          engine = 'Google Translate';
+        } catch (googleErr) {
+          console.warn('Google failed, fallback to SimplyTranslate:', googleErr.message);
+          translated = await translateWithSimplyTranslate(toTranslate, targetLang, sourceLang);
+          engine = 'SimplyTranslate';
+        }
+      }
+
+      let translatedTitle = '';
+      let offset = 0;
+      if (hasTitle && translated.length > 0) {
+        translatedTitle = applyGlossary(translated[0], glossary);
+        offset = 1;
+      }
+
+      const pairs = [];
+      let totalChars = 0;
+      const originalLines = [];
+      const translatedLines = [];
+
+      for (let i = 0; i < extracted.paragraphs.length; i++) {
+        const orig = extracted.paragraphs[i];
+        const tag = extracted.blockTags[i] || 'p';
+        const rawTrans = (i + offset < translated.length) ? translated[i + offset] : orig;
+        const trans = applyGlossary(rawTrans, glossary);
+
+        totalChars += orig.length;
+        pairs.push({ original: orig, translated: trans, tag: tag });
+        originalLines.push(orig);
+        translatedLines.push(trans);
+      }
+
+      return sendJson(res, 200, {
+        sourceUrl: finalUrl,
+        title: extracted.title,
+        translatedTitle: translatedTitle,
+        prevUrl: nav.prevUrl,
+        nextUrl: nav.nextUrl,
+        detectedLang: sourceLang,
+        targetLang: targetLang,
+        engine: engine,
+        mode: mode,
+        paragraphs: pairs,
+        fullOriginal: originalLines.join('\n\n'),
+        fullTranslated: translatedLines.join('\n\n'),
+        stats: {
+          paragraphCount: pairs.length,
+          charCount: totalChars,
+          elapsedMs: Date.now() - startTime
+        }
+      });
+    } catch (err) {
+      console.error('Translate URL error:', err);
+      return sendJson(res, 500, { error: err.message || 'เกิดข้อผิดพลาดในการแปลลิงก์' });
+    }
+  }
+
+  // POST /api/translate-text
+  if (pathname === '/api/translate-text' && req.method === 'POST') {
+    const startTime = Date.now();
+    try {
+      const body = await parseBody(req);
+      const text = (body.text || '').trim();
+      const sourceLang = body.sourceLang || 'auto';
+      const targetLang = body.targetLang || 'th';
+      const style = body.style || 'novel';
+      const geminiApiKey = (body.geminiApiKey || '').trim();
+      const glossary = body.glossary || {};
+
+      if (!text) {
+        return sendJson(res, 400, { error: 'กรุณาใส่ข้อความที่ต้องการแปล' });
+      }
+
+      const rawLines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
+      const paragraphs = rawLines.length > 0 ? rawLines : [text];
+
+      let translated = [];
+      let engine = 'Google Translate';
+
+      if (geminiApiKey) {
+        try {
+          translated = await translateWithLLM(paragraphs, geminiApiKey, style, glossary);
+          engine = geminiApiKey.startsWith('gsk_') ? 'Groq (Llama-3.3-70B)' : 'Gemini 1.5 Flash';
+        } catch (llmErr) {
+          console.warn('LLM translate failed, fallback to Google:', llmErr.message);
+        }
+      }
+
       if (translated.length === 0) {
         try {
           translated = await translateWithGoogle(paragraphs, targetLang, sourceLang);
-          usedService = 'Google Translate';
+          engine = 'Google Translate';
         } catch (googleErr) {
-          console.warn('Google Translate failed, falling back to SimplyTranslate:', googleErr.message);
+          console.warn('Google failed, fallback to SimplyTranslate:', googleErr.message);
           translated = await translateWithSimplyTranslate(paragraphs, targetLang, sourceLang);
-          usedService = 'SimplyTranslate (iciba/reverso)';
+          engine = 'SimplyTranslate';
         }
       }
 
-      // Apply glossary substitutions
-      const finalParagraphs = translated.map(p => applyGlossary(p, glossary));
+      const pairs = [];
+      let totalChars = 0;
+      const originalLines = [];
+      const translatedLines = [];
+
+      for (let i = 0; i < paragraphs.length; i++) {
+        const orig = paragraphs[i];
+        const rawTrans = i < translated.length ? translated[i] : orig;
+        const trans = applyGlossary(rawTrans, glossary);
+
+        totalChars += orig.length;
+        pairs.push({ original: orig, translated: trans, tag: 'p' });
+        originalLines.push(orig);
+        translatedLines.push(trans);
+      }
 
       return sendJson(res, 200, {
-        translatedParagraphs: finalParagraphs,
-        style,
-        usedService
+        sourceUrl: '',
+        title: 'ผลการแปลข้อความ',
+        translatedTitle: 'ผลการแปลข้อความ',
+        prevUrl: '',
+        nextUrl: '',
+        detectedLang: sourceLang,
+        targetLang: targetLang,
+        engine: engine,
+        mode: 'text',
+        paragraphs: pairs,
+        fullOriginal: originalLines.join('\n\n'),
+        fullTranslated: translatedLines.join('\n\n'),
+        stats: {
+          paragraphCount: pairs.length,
+          charCount: totalChars,
+          elapsedMs: Date.now() - startTime
+        }
       });
     } catch (err) {
-      console.error('Translate error:', err);
-      return sendJson(res, 500, { error: err.message || 'เกิดข้อผิดพลาดในการแปลภาษา' });
+      console.error('Translate text error:', err);
+      return sendJson(res, 500, { error: err.message || 'เกิดข้อผิดพลาดในการแปลข้อความ' });
     }
   }
 
-  // Serve Web Static Files
+  // Serve static files
   serveStatic(req, res, pathname);
 });
 
@@ -605,6 +688,6 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`==============================================`);
   console.log(`  Link Translator Cloud Server`);
   console.log(`  Port: ${PORT}`);
-  console.log(`  Status: Running and listening on 0.0.0.0:${PORT}`);
+  console.log(`  Status: Running on 0.0.0.0:${PORT}`);
   console.log(`==============================================`);
 });
