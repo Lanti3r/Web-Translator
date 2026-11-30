@@ -1,0 +1,14 @@
+{
+  "name": "link-translator",
+  "version": "1.0.0",
+  "description": "Translate web novels and articles from URL into Thai with novel style and custom glossary",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": ["translator", "web-novel", "novel-reader", "thai"],
+  "license": "MIT"
+}
