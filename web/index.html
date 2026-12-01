@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v=3" />
 </head>
 <body>
   <div class="app-shell">
@@ -28,7 +28,7 @@
       <div class="settings-header">
         <div>
           <h3>ตั้งค่าระบบแปลภาษาเพิ่มเติม</h3>
-          <p class="muted">ค่าเริ่มต้นใช้ระบบแปลฟรีอัตโนมัติ (ไม่ต้องใส่ Key) หากต้องการใช้ AI แปลนิยาย สามารถใส่ Groq Key ฟรี (gsk_...) หรือ Gemini Key ได้ด้านล่าง</p>
+          <p class="muted">หากไม่ใส่ Key จะแปลด้วย Google (ตรงตัว) · แนะนำใส่ <strong>Groq Key</strong> หรือ <strong>OpenRouter Key</strong> (ฟรี 100% ไม่ต้องผูกบัตร) เพื่อให้อ่านสนุกเหมือน AI แปลนิยายมืออาชีพ</p>
         </div>
         <button id="clearKeyBtn" class="btn btn-ghost btn-sm" type="button">ล้าง Key</button>
       </div>
@@ -41,9 +41,13 @@
       </div>
       <div class="settings-row" style="margin-top: 12px;">
         <label for="geminiKeyInput">
-          AI API Key (ไม่บังคับ — <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer" style="color: var(--accent);">ขอ Groq Key ฟรีไม่ต้องผูกบัตร ↗</a>)
+          AI API Key (
+          <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer" style="color: var(--accent);">ขอ Groq Key ฟรี ↗</a>
+          ·
+          <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" style="color: var(--accent);">ขอ OpenRouter Key ฟรี ↗</a>
+          )
         </label>
-        <input id="geminiKeyInput" type="password" placeholder="gsk_... (Groq ฟรี) หรือ AIza... (Gemini)" autocomplete="off" />
+        <input id="geminiKeyInput" type="password" placeholder="gsk_... (Groq), sk-or-... (OpenRouter), หรือ AIza... (Gemini)" autocomplete="off" />
       </div>
     </section>
 
@@ -60,6 +64,7 @@
             <div class="url-row">
               <input id="urlInput" type="url" inputmode="url" placeholder="วางลิงก์ที่นี่ เช่น https://en.wikipedia.org/wiki/Artificial_intelligence" required />
               <button id="pasteBtn" class="btn btn-secondary" type="button" title="วางจากคลิปบอร์ด">วางลิงก์</button>
+              <button id="extractOnlyBtn" class="btn btn-secondary" type="button" title="ดึงเฉพาะข้อความต้นฉบับโดยไม่แปล">📄 ดึงต้นฉบับ</button>
               <button id="translateBtn" class="btn btn-primary" type="submit">แปลภาษา</button>
             </div>
             <div class="sample-links">
@@ -163,6 +168,7 @@
             <button id="prevChapterTopBtn" class="btn btn-secondary btn-sm hidden" type="button">◀ ตอนก่อนหน้า</button>
             <button id="nextChapterTopBtn" class="btn btn-primary btn-sm hidden" type="button">ตอนต่อไป ▶</button>
             <button id="toggleGlossaryBtn" class="btn btn-secondary btn-sm" type="button">✏️ แก้คำ</button>
+            <button id="copyOriginalBtn" class="btn btn-secondary btn-sm" type="button">📄 คัดลอกต้นฉบับ (EN)</button>
             <button id="copyTranslatedBtn" class="btn btn-secondary btn-sm" type="button">📋 คัดลอกคำแปล</button>
             <button id="downloadTxtBtn" class="btn btn-secondary btn-sm" type="button">💾 ดาวน์โหลด .txt</button>
           </div>
@@ -204,6 +210,6 @@
     </main>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=3"></script>
 </body>
 </html>

@@ -2,9 +2,9 @@
  * Link Translator Cloud Server (Node.js 18+)
  * Features:
  * - Multi-provider Free AI Novel Translation: Groq (gsk_), OpenRouter (sk-or-), Cerebras (csk_), Gemini (AIza)
- * - Smart OpenRouter Fast Free Model Selector (avoids slow reasoning/thinking models automatically)
  * - Supports Render Environment Variables: AI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY
- * - Context-aware parallel chunked translation + custom glossary
+ * - Context-aware chunked translation (maintains character pronouns, tone, and glossary across the chapter)
+ * - Fast batched Google Translate + SimplyTranslate fallback when no AI key is provided
  */
 
 const http = require('http');
@@ -15,6 +15,7 @@ const url = require('url');
 const PORT = process.env.PORT || 8765;
 const WEB_ROOT = path.join(__dirname, 'web');
 
+// Translation Cache
 const translationCache = new Map();
 
 function sendJson(res, statusCode, data) {
@@ -328,6 +329,7 @@ function extractChapterNav(html, currentUrl) {
   return { prevUrl: prevUrl || '', nextUrl: nextUrl || '' };
 }
 
+// Normalize glossary from either Array [{from, to}] or Object {k: v}
 function normalizeGlossary(glossaryInput) {
   const rules = [];
   if (Array.isArray(glossaryInput)) {
@@ -356,6 +358,7 @@ function applyGlossary(text, rules) {
   return result;
 }
 
+// Light cleanup for machine translation fallback
 function polishThaiText(text) {
   if (!text) return text;
   return text
@@ -365,6 +368,7 @@ function polishThaiText(text) {
     .trim();
 }
 
+// Fast batched Google Translate (reduces 80 requests to ~4 batched requests)
 async function translateWithGoogle(texts, targetLang = 'th', sourceLang = 'auto') {
   const results = new Array(texts.length);
   const uncachedIndices = [];
@@ -383,6 +387,7 @@ async function translateWithGoogle(texts, targetLang = 'th', sourceLang = 'auto'
     }
   }
 
+  // Group uncached into batches of max ~1400 chars and max 15 items
   const batches = [];
   let curBatch = [];
   let curLen = 0;
@@ -408,6 +413,7 @@ async function translateWithGoogle(texts, targetLang = 'th', sourceLang = 'auto'
       continue;
     }
 
+    // Use double newline separator which Google preserves cleanly
     const combined = batch.map(idx => texts[idx].replace(/\r?\n+/g, ' ')).join('\n\n');
     const combinedTrans = await googleTranslateSingle(combined, targetLang, sourceLang);
     const parts = combinedTrans.split(/\n{2,}/);
@@ -420,6 +426,7 @@ async function translateWithGoogle(texts, targetLang = 'th', sourceLang = 'auto'
         results[idx] = polished;
       }
     } else {
+      // Mismatch fallback to single requests for this batch
       for (const idx of batch) {
         const translated = await googleTranslateSingle(texts[idx], targetLang, sourceLang);
         const polished = targetLang === 'th' ? polishThaiText(translated) : translated;
@@ -496,6 +503,7 @@ async function translateWithSimplyTranslate(texts, targetLang = 'th', sourceLang
   return results;
 }
 
+// Build rich AI literary translator system prompt
 function buildNovelPrompt(targetLang, style, glossaryRules, itemCount, contextOriginals) {
   const langName = targetLang === 'th' ? 'ภาษาไทย' : targetLang;
 
@@ -529,6 +537,8 @@ Return ONLY a valid JSON object using the exact same numeric string keys ("0", "
   return systemPrompt;
 }
 
+// Detect LLM Provider by key prefix
+// Cache fastest free OpenRouter models (refreshed every 1 hour)
 let cachedOpenRouterFreeModels = null;
 let cachedOpenRouterTime = 0;
 
@@ -547,6 +557,7 @@ async function getFastOpenRouterFreeModels() {
         .filter(m => !/(r1|thinking|reasoning|qwq|vl|vision|coder|math)/i.test(m.id))
         .map(m => m.id);
 
+      // Rank fast multilingual models (Gemma / Qwen / Llama / Mistral) first
       const score = id => {
         const l = id.toLowerCase();
         if (l.includes('gemma-4') || l.includes('gemma-3-27b') || l.includes('gemini')) return 100;
@@ -590,10 +601,11 @@ function getProviderInfo(apiKey) {
   }
   if (apiKey.startsWith('csk-')) {
     return {
-      name: 'Cerebras AI (Llama 3.3 70B)',
+      name: 'Cerebras AI',
       type: 'openai-compat',
       url: 'https://api.cerebras.ai/v1/chat/completions',
-      model: 'llama-3.3-70b'
+      model: 'llama-3.3-70b',
+      fallbackModels: ['qwen-3-32b', 'gpt-oss-120b', 'llama3.1-8b']
     };
   }
   return {
@@ -706,9 +718,11 @@ function parseTranslationsMap(rawText, expectedCount) {
     }
   }
 
+  // Handle array or { translations: [...] }
   if (Array.isArray(parsed)) return parsed;
   if (parsed && Array.isArray(parsed.translations)) return parsed.translations;
 
+  // Handle numbered map { "0": "...", "1": "..." } or { translations: { "0": "..." } }
   const mapSource = (parsed && parsed.translations && typeof parsed.translations === 'object' && !Array.isArray(parsed.translations))
     ? parsed.translations
     : parsed;
@@ -732,10 +746,12 @@ function parseTranslationsMap(rawText, expectedCount) {
   throw new Error('Invalid JSON structure from AI');
 }
 
+// Fast Parallel Chunked AI Translation with Scene Context
 async function translateWithLLM(texts, apiKey, targetLang = 'th', style = 'novel', glossaryRules = []) {
   const provider = getProviderInfo(apiKey);
   const results = new Array(texts.length);
 
+  // Split into larger chunks (32 paragraphs / 6500 chars) -> ~2-3 calls per full novel chapter
   const chunks = [];
   let curIndices = [];
   let curChars = 0;
@@ -825,6 +841,7 @@ async function translateWithLLM(texts, apiKey, targetLang = 'th', style = 'novel
     }
   }
 
+  // Run chunks in parallel (up to 3 concurrent requests)
   const concurrency = 3;
   for (let i = 0; i < chunks.length; i += concurrency) {
     const batch = chunks.slice(i, i + concurrency);
@@ -837,6 +854,7 @@ async function translateWithLLM(texts, apiKey, targetLang = 'th', style = 'novel
   return { translations: results, engine: engineLabel };
 }
 
+// HTTP Server
 const server = http.createServer(async (req, res) => {
   const parsedUrl = url.parse(req.url, true);
   const pathname = parsedUrl.pathname;
@@ -867,6 +885,7 @@ const server = http.createServer(async (req, res) => {
       const targetLang = body.targetLang || 'th';
       const mode = body.mode || 'article';
       const style = body.style || 'novel';
+      const extractOnly = Boolean(body.extractOnly);
       const userApiKey = (body.geminiApiKey || '').trim();
       const envApiKey = (process.env.AI_API_KEY || process.env.GROQ_API_KEY || process.env.OPENROUTER_API_KEY || process.env.GEMINI_API_KEY || '').trim();
       const effectiveApiKey = userApiKey || envApiKey;
@@ -892,12 +911,16 @@ const server = http.createServer(async (req, res) => {
       let translated = [];
       let engine = 'Google Translate';
 
-      if (effectiveApiKey) {
+      if (extractOnly) {
+        translated = toTranslate.slice();
+        engine = 'ดึงเฉพาะต้นฉบับ (ไม่แปล)';
+      } else if (effectiveApiKey) {
         try {
           const llmRes = await translateWithLLM(toTranslate, effectiveApiKey, targetLang, style, glossaryRules);
           translated = llmRes.translations;
           engine = llmRes.engine;
         } catch (llmErr) {
+          // If the user manually entered a key in UI, report the error clearly instead of silently giving robotic translation
           if (userApiKey) {
             return sendJson(res, 502, {
               error: `เชื่อมต่อ AI ไม่สำเร็จ (${llmErr.message}) — กรุณาตรวจสอบ Key ใน ⚙️ ตั้งค่าเพิ่มเติม หรือกดล้าง Key เพื่อใช้ Google แปลแทน`
@@ -921,7 +944,7 @@ const server = http.createServer(async (req, res) => {
       let translatedTitle = '';
       let offset = 0;
       if (hasTitle && translated.length > 0) {
-        translatedTitle = applyGlossary(translated[0], glossaryRules);
+        translatedTitle = extractOnly ? translated[0] : applyGlossary(translated[0], glossaryRules);
         offset = 1;
       }
 
@@ -934,7 +957,7 @@ const server = http.createServer(async (req, res) => {
         const orig = extracted.paragraphs[i];
         const tag = extracted.blockTags[i] || 'p';
         const rawTrans = (i + offset < translated.length) ? translated[i + offset] : orig;
-        const trans = applyGlossary(rawTrans, glossaryRules);
+        const trans = extractOnly ? rawTrans : applyGlossary(rawTrans, glossaryRules);
 
         totalChars += orig.length;
         pairs.push({ original: orig, translated: trans, tag: tag });

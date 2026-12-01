@@ -120,7 +120,7 @@
       chip.addEventListener("click", function () {
         switchInputTab("url");
         el.urlInput.value = chip.getAttribute("data-url");
-        runTranslation(false);
+        runTranslation();
       });
     });
 
@@ -465,7 +465,7 @@
     switchInputTab("url");
     el.urlInput.value = targetUrl;
     window.scrollTo({ top: 0, behavior: "smooth" });
-    runTranslation(false);
+    runTranslation();
   }
 
   function createWebLayoutElement(text, tag) {
@@ -668,7 +668,7 @@
         switchInputTab("url");
         el.urlInput.value = item.url;
         el.targetLang.value = item.targetLang;
-        runTranslation(false);
+        runTranslation();
       });
 
       el.historyList.appendChild(li);
