@@ -1,215 +1,699 @@
-<!DOCTYPE html>
-<html lang="th">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Link Translator — แปลข้อความจากลิงก์เว็บ</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=3" />
-</head>
-<body>
-  <div class="app-shell">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-icon" aria-hidden="true">🌐</div>
-        <div>
-          <h1>Link Translator</h1>
-          <p class="subtitle">วางลิงก์เว็บเพื่อดึงข้อความและแปลภาษาอัตโนมัติ</p>
-        </div>
-      </div>
-      <div class="topbar-actions">
-        <button id="toggleSettingsBtn" class="btn btn-ghost" type="button">⚙️ ตั้งค่าเพิ่มเติม</button>
-      </div>
-    </header>
+(function () {
+  "use strict";
 
-    <section id="settingsPanel" class="card settings-panel hidden">
-      <div class="settings-header">
-        <div>
-          <h3>ตั้งค่าระบบแปลภาษาเพิ่มเติม</h3>
-          <p class="muted">หากไม่ใส่ Key จะแปลด้วย Google (ตรงตัว) · แนะนำใส่ <strong>Groq Key</strong> หรือ <strong>OpenRouter Key</strong> (ฟรี 100% ไม่ต้องผูกบัตร) เพื่อให้อ่านสนุกเหมือน AI แปลนิยายมืออาชีพ</p>
-        </div>
-        <button id="clearKeyBtn" class="btn btn-ghost btn-sm" type="button">ล้าง Key</button>
-      </div>
-      <div class="settings-row">
-        <label for="fontSelect">รูปแบบฟอนต์ (Font)</label>
-        <select id="fontSelect">
-          <option value="mac" selected>Mac Style (SF Pro / Sukhumvit Set / Inter + Anuphan)</option>
-          <option value="ibm">IBM Plex Sans Thai</option>
-        </select>
-      </div>
-      <div class="settings-row" style="margin-top: 12px;">
-        <label for="geminiKeyInput">
-          AI API Key (
-          <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer" style="color: var(--accent);">ขอ Groq Key ฟรี ↗</a>
-          ·
-          <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" style="color: var(--accent);">ขอ OpenRouter Key ฟรี ↗</a>
-          )
-        </label>
-        <input id="geminiKeyInput" type="password" placeholder="gsk_... (Groq), sk-or-... (OpenRouter), หรือ AIza... (Gemini)" autocomplete="off" />
-      </div>
-    </section>
+  const STORAGE_KEY_GEMINI = "linkTranslator.geminiKey";
+  const STORAGE_KEY_HISTORY = "linkTranslator.history";
+  const STORAGE_KEY_FONT = "linkTranslator.font";
+  const STORAGE_KEY_GLOSSARY = "linkTranslator.glossary";
 
-    <main class="main-content">
-      <section class="card control-card">
-        <div class="mode-tabs" role="tablist">
-          <button id="tabUrl" class="tab-btn active" type="button" role="tab" aria-selected="true">🔗 แปลจากลิงก์ (URL)</button>
-          <button id="tabText" class="tab-btn" type="button" role="tab" aria-selected="false">📝 แปลข้อความโดยตรง</button>
-        </div>
+  const FONT_PRESETS = {
+    mac: '"SF Pro Text", "SF Pro Display", "Sukhumvit Set", "Thonburi", "Inter", "Anuphan", -apple-system, BlinkMacSystemFont, sans-serif',
+    ibm: '"IBM Plex Sans Thai", "IBM Plex Sans", "Segoe UI", "Noto Sans Thai", sans-serif'
+  };
 
-        <form id="translateForm">
-          <div id="urlInputGroup" class="input-block">
-            <label for="urlInput" class="sr-only">URL ของหน้าเว็บ</label>
-            <div class="url-row">
-              <input id="urlInput" type="url" inputmode="url" placeholder="วางลิงก์ที่นี่ เช่น https://en.wikipedia.org/wiki/Artificial_intelligence" required />
-              <button id="pasteBtn" class="btn btn-secondary" type="button" title="วางจากคลิปบอร์ด">วางลิงก์</button>
-              <button id="extractOnlyBtn" class="btn btn-secondary" type="button" title="ดึงเฉพาะข้อความต้นฉบับโดยไม่แปล">📄 ดึงต้นฉบับ</button>
-              <button id="translateBtn" class="btn btn-primary" type="submit">แปลภาษา</button>
-            </div>
-            <div class="sample-links">
-              <span class="muted">ตัวอย่างลิงก์:</span>
-              <button type="button" class="chip" data-url="https://en.wikipedia.org/wiki/Translation">Wikipedia: Translation</button>
-              <button type="button" class="chip" data-url="https://www.python.org/about/">Python.org About</button>
-              <button type="button" class="chip" data-url="https://example.com/">Example.com</button>
-            </div>
-          </div>
+  const el = {
+    tabUrl: document.getElementById("tabUrl"),
+    tabText: document.getElementById("tabText"),
+    urlInputGroup: document.getElementById("urlInputGroup"),
+    textInputGroup: document.getElementById("textInputGroup"),
+    extractModeField: document.getElementById("extractModeField"),
+    translateForm: document.getElementById("translateForm"),
+    urlInput: document.getElementById("urlInput"),
+    directTextInput: document.getElementById("directTextInput"),
+    pasteBtn: document.getElementById("pasteBtn"),
+    extractOnlyBtn: document.getElementById("extractOnlyBtn"),
+    translateBtn: document.getElementById("translateBtn"),
+    translateTextBtn: document.getElementById("translateTextBtn"),
+    sourceLang: document.getElementById("sourceLang"),
+    targetLang: document.getElementById("targetLang"),
+    swapLangBtn: document.getElementById("swapLangBtn"),
+    extractMode: document.getElementById("extractMode"),
+    translateStyle: document.getElementById("translateStyle"),
+    toggleSettingsBtn: document.getElementById("toggleSettingsBtn"),
+    settingsPanel: document.getElementById("settingsPanel"),
+    fontSelect: document.getElementById("fontSelect"),
+    geminiKeyInput: document.getElementById("geminiKeyInput"),
+    clearKeyBtn: document.getElementById("clearKeyBtn"),
+    statusBanner: document.getElementById("statusBanner"),
+    statusText: document.getElementById("statusText"),
+    errorBanner: document.getElementById("errorBanner"),
+    errorText: document.getElementById("errorText"),
+    resultSection: document.getElementById("resultSection"),
+    resultTranslatedTitle: document.getElementById("resultTranslatedTitle"),
+    resultOriginalTitle: document.getElementById("resultOriginalTitle"),
+    badgeLang: document.getElementById("badgeLang"),
+    badgeEngine: document.getElementById("badgeEngine"),
+    badgeStats: document.getElementById("badgeStats"),
+    sourceLinkAnchor: document.getElementById("sourceLinkAnchor"),
+    viewSideBtn: document.getElementById("viewSideBtn"),
+    viewOnlyBtn: document.getElementById("viewOnlyBtn"),
+    sideBySideView: document.getElementById("sideBySideView"),
+    translatedOnlyView: document.getElementById("translatedOnlyView"),
+    copyOriginalBtn: document.getElementById("copyOriginalBtn"),
+    copyTranslatedBtn: document.getElementById("copyTranslatedBtn"),
+    downloadTxtBtn: document.getElementById("downloadTxtBtn"),
+    toggleGlossaryBtn: document.getElementById("toggleGlossaryBtn"),
+    glossaryPanel: document.getElementById("glossaryPanel"),
+    glossaryFromInput: document.getElementById("glossaryFromInput"),
+    glossaryToInput: document.getElementById("glossaryToInput"),
+    addGlossaryBtn: document.getElementById("addGlossaryBtn"),
+    clearGlossaryBtn: document.getElementById("clearGlossaryBtn"),
+    glossaryList: document.getElementById("glossaryList"),
+    prevChapterTopBtn: document.getElementById("prevChapterTopBtn"),
+    nextChapterTopBtn: document.getElementById("nextChapterTopBtn"),
+    chapterNavBottom: document.getElementById("chapterNavBottom"),
+    prevChapterBottomBtn: document.getElementById("prevChapterBottomBtn"),
+    nextChapterBottomBtn: document.getElementById("nextChapterBottomBtn"),
+    historySection: document.getElementById("historySection"),
+    historyList: document.getElementById("historyList"),
+    clearHistoryBtn: document.getElementById("clearHistoryBtn")
+  };
 
-          <div id="textInputGroup" class="input-block hidden">
-            <label for="directTextInput" class="sr-only">ข้อความที่ต้องการแปล</label>
-            <textarea id="directTextInput" rows="5" placeholder="วางข้อความที่ต้องการแปลที่นี่..."></textarea>
-            <div class="text-submit-row">
-              <button id="translateTextBtn" class="btn btn-primary" type="submit">แปลข้อความ</button>
-            </div>
-          </div>
+  let activeMode = "url"; // "url" | "text"
+  let currentResult = null;
+  let currentHasUrl = false;
 
-          <div class="options-grid">
-            <div class="field">
-              <label for="sourceLang">ภาษาต้นฉบับ</label>
-              <select id="sourceLang">
-                <option value="auto" selected>ตรวจจับอัตโนมัติ (Auto)</option>
-                <option value="en">อังกฤษ (English)</option>
-                <option value="th">ไทย (Thai)</option>
-                <option value="ja">ญี่ปุ่น (Japanese)</option>
-                <option value="zh-CN">จีนตัวย่อ (Chinese Simplified)</option>
-                <option value="zh-TW">จีนตัวเต็ม (Chinese Traditional)</option>
-                <option value="ko">เกาหลี (Korean)</option>
-                <option value="fr">ฝรั่งเศส (French)</option>
-                <option value="de">เยอรมัน (German)</option>
-                <option value="es">สเปน (Spanish)</option>
-                <option value="vi">เวียดนาม (Vietnamese)</option>
-              </select>
-            </div>
+  function init() {
+    const savedFont = localStorage.getItem(STORAGE_KEY_FONT) || "mac";
+    applyFontPreset(savedFont);
+    if (el.fontSelect) {
+      el.fontSelect.value = FONT_PRESETS[savedFont] ? savedFont : "mac";
+      el.fontSelect.addEventListener("change", function () {
+        const chosen = el.fontSelect.value;
+        localStorage.setItem(STORAGE_KEY_FONT, chosen);
+        applyFontPreset(chosen);
+      });
+    }
 
-            <button id="swapLangBtn" class="btn btn-ghost btn-swap" type="button" title="สลับภาษา">⇄</button>
+    const savedKey = localStorage.getItem(STORAGE_KEY_GEMINI) || "";
+    el.geminiKeyInput.value = savedKey;
 
-            <div class="field">
-              <label for="targetLang">แปลเป็นภาษา</label>
-              <select id="targetLang">
-                <option value="th" selected>ไทย (Thai)</option>
-                <option value="en">อังกฤษ (English)</option>
-                <option value="ja">ญี่ปุ่น (Japanese)</option>
-                <option value="zh-CN">จีนตัวย่อ (Chinese Simplified)</option>
-                <option value="zh-TW">จีนตัวเต็ม (Chinese Traditional)</option>
-                <option value="ko">เกาหลี (Korean)</option>
-                <option value="fr">ฝรั่งเศส (French)</option>
-                <option value="de">เยอรมัน (German)</option>
-                <option value="es">สเปน (Spanish)</option>
-                <option value="vi">เวียดนาม (Vietnamese)</option>
-              </select>
-            </div>
+    el.toggleSettingsBtn.addEventListener("click", function () {
+      el.settingsPanel.classList.toggle("hidden");
+    });
 
-            <div class="field" id="extractModeField">
-              <label for="extractMode">โหมดดึงข้อความ</label>
-              <select id="extractMode">
-                <option value="article" selected>เฉพาะเนื้อหาหลัก (แนะนำ)</option>
-                <option value="full">ข้อความทั้งหน้าเว็บ</option>
-              </select>
-            </div>
+    el.geminiKeyInput.addEventListener("input", function () {
+      localStorage.setItem(STORAGE_KEY_GEMINI, el.geminiKeyInput.value.trim());
+    });
 
-            <div class="field">
-              <label for="translateStyle">สไตล์การแปล</label>
-              <select id="translateStyle">
-                <option value="novel" selected>แปลนิยาย (สำนวนสละสลวย)</option>
-                <option value="standard">ทั่วไป / บทความ</option>
-              </select>
-            </div>
-          </div>
-        </form>
-      </section>
+    el.clearKeyBtn.addEventListener("click", function () {
+      el.geminiKeyInput.value = "";
+      localStorage.removeItem(STORAGE_KEY_GEMINI);
+    });
 
-      <div id="statusBanner" class="status-banner hidden" role="status">
-        <div class="spinner"></div>
-        <span id="statusText">กำลังดึงข้อมูลจากลิงก์และแปลภาษา...</span>
-      </div>
+    el.tabUrl.addEventListener("click", function () { switchInputTab("url"); });
+    el.tabText.addEventListener("click", function () { switchInputTab("text"); });
 
-      <div id="errorBanner" class="error-banner hidden" role="alert">
-        <span id="errorText"></span>
-      </div>
+    el.pasteBtn.addEventListener("click", async function () {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          el.urlInput.value = text.trim();
+          el.urlInput.focus();
+        }
+      } catch (_err) {
+        showError("เบราว์เซอร์ไม่อนุญาตให้อ่านคลิปบอร์ดอัตโนมัติ กรุณากด Ctrl+V เพื่อวางลิงก์");
+      }
+    });
 
-      <section id="resultSection" class="card result-card hidden">
-        <div class="result-header">
-          <div class="result-title-group">
-            <h2 id="resultTranslatedTitle">หัวข้อที่แปลแล้ว</h2>
-            <p id="resultOriginalTitle" class="muted"></p>
-            <div class="meta-badges">
-              <span id="badgeLang" class="badge"></span>
-              <span id="badgeEngine" class="badge"></span>
-              <span id="badgeStats" class="badge"></span>
-              <a id="sourceLinkAnchor" class="badge badge-link hidden" target="_blank" rel="noopener noreferrer">เปิดลิงก์ต้นฉบับ ↗</a>
-            </div>
-          </div>
+    document.querySelectorAll(".chip[data-url]").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        switchInputTab("url");
+        el.urlInput.value = chip.getAttribute("data-url");
+        runTranslation(false);
+      });
+    });
 
-          <div class="result-actions">
-            <div class="view-toggle">
-              <button id="viewOnlyBtn" class="btn btn-sm active" type="button">เรียงตามหน้าเว็บ (เฉพาะคำแปล)</button>
-              <button id="viewSideBtn" class="btn btn-sm" type="button">เทียบต้นฉบับ</button>
-            </div>
-            <button id="prevChapterTopBtn" class="btn btn-secondary btn-sm hidden" type="button">◀ ตอนก่อนหน้า</button>
-            <button id="nextChapterTopBtn" class="btn btn-primary btn-sm hidden" type="button">ตอนต่อไป ▶</button>
-            <button id="toggleGlossaryBtn" class="btn btn-secondary btn-sm" type="button">✏️ แก้คำ</button>
-            <button id="copyOriginalBtn" class="btn btn-secondary btn-sm" type="button">📄 คัดลอกต้นฉบับ (EN)</button>
-            <button id="copyTranslatedBtn" class="btn btn-secondary btn-sm" type="button">📋 คัดลอกคำแปล</button>
-            <button id="downloadTxtBtn" class="btn btn-secondary btn-sm" type="button">💾 ดาวน์โหลด .txt</button>
-          </div>
-        </div>
+    el.swapLangBtn.addEventListener("click", function () {
+      const src = el.sourceLang.value;
+      const dst = el.targetLang.value;
+      if (src === "auto") {
+        el.sourceLang.value = dst;
+        el.targetLang.value = dst === "th" ? "en" : "th";
+      } else {
+        el.sourceLang.value = dst;
+        el.targetLang.value = src;
+      }
+    });
 
-        <div id="glossaryPanel" class="glossary-panel hidden">
-          <div class="glossary-head">
-            <div>
-              <strong>✏️ แก้คำอัตโนมัติ (จำค่าไว้ใช้กับตอนต่อไปด้วย)</strong>
-              <span class="muted">พิมพ์คำที่อยากเปลี่ยนแล้วกดเพิ่ม ระบบจะแก้ให้ทันที</span>
-            </div>
-            <button id="clearGlossaryBtn" class="btn btn-ghost btn-sm" type="button">ล้างทั้งหมด</button>
-          </div>
-          <div class="glossary-form">
-            <input id="glossaryFromInput" type="text" placeholder="คำเดิม เช่น ท่าโอนิ" />
-            <span class="glossary-arrow">→</span>
-            <input id="glossaryToInput" type="text" placeholder="เปลี่ยนเป็น เช่น ทาโอเนีย" />
-            <button id="addGlossaryBtn" class="btn btn-primary btn-sm" type="button">+ เพิ่มคำ</button>
-          </div>
-          <div id="glossaryList" class="glossary-list"></div>
-        </div>
+    el.translateForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      runTranslation(false);
+    });
+    if (el.extractOnlyBtn) {
+      el.extractOnlyBtn.addEventListener("click", function () {
+        runTranslation(true);
+      });
+    }
 
-        <div id="translatedOnlyView" class="translated-only"></div>
-        <div id="sideBySideView" class="paragraphs-list hidden"></div>
+    el.viewSideBtn.addEventListener("click", function () { setResultView("side"); });
+    el.viewOnlyBtn.addEventListener("click", function () { setResultView("only"); });
 
-        <div id="chapterNavBottom" class="chapter-nav-bottom hidden">
-          <button id="prevChapterBottomBtn" class="btn btn-secondary" type="button">◀ ตอนก่อนหน้า</button>
-          <button id="nextChapterBottomBtn" class="btn btn-primary" type="button">ตอนต่อไป ▶</button>
-        </div>
-      </section>
+    el.copyOriginalBtn.addEventListener("click", copyOriginal);
+    el.copyTranslatedBtn.addEventListener("click", copyTranslated);
+    el.downloadTxtBtn.addEventListener("click", downloadResultTxt);
+    el.toggleGlossaryBtn.addEventListener("click", function () {
+      el.glossaryPanel.classList.toggle("hidden");
+      if (!el.glossaryPanel.classList.contains("hidden")) {
+        el.glossaryFromInput.focus();
+      }
+    });
+    el.addGlossaryBtn.addEventListener("click", addGlossaryRule);
+    el.glossaryToInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addGlossaryRule();
+      }
+    });
+    el.glossaryFromInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        el.glossaryToInput.focus();
+      }
+    });
+    el.clearGlossaryBtn.addEventListener("click", function () {
+      localStorage.removeItem(STORAGE_KEY_GLOSSARY);
+      renderGlossary();
+      rerenderCurrentResult();
+    });
+    el.prevChapterTopBtn.addEventListener("click", function () { goToChapterUrl(currentResult && currentResult.prevUrl); });
+    el.nextChapterTopBtn.addEventListener("click", function () { goToChapterUrl(currentResult && currentResult.nextUrl); });
+    el.prevChapterBottomBtn.addEventListener("click", function () { goToChapterUrl(currentResult && currentResult.prevUrl); });
+    el.nextChapterBottomBtn.addEventListener("click", function () { goToChapterUrl(currentResult && currentResult.nextUrl); });
+    el.clearHistoryBtn.addEventListener("click", function () {
+      localStorage.removeItem(STORAGE_KEY_HISTORY);
+      renderHistory();
+    });
 
-      <section id="historySection" class="card history-card hidden">
-        <div class="history-header">
-          <h3>ประวัติการแปลล่าสุด</h3>
-          <button id="clearHistoryBtn" class="btn btn-ghost btn-sm" type="button">ล้างประวัติ</button>
-        </div>
-        <ul id="historyList" class="history-list"></ul>
-      </section>
-    </main>
-  </div>
+    renderGlossary();
+    renderHistory();
+  }
 
-  <script src="/app.js?v=3"></script>
-</body>
-</html>
+  function applyFontPreset(preset) {
+    const stack = FONT_PRESETS[preset] || FONT_PRESETS.mac;
+    document.documentElement.style.setProperty("--font-ui", stack);
+  }
+
+  function switchInputTab(mode) {
+    activeMode = mode;
+    const isUrl = mode === "url";
+
+    el.tabUrl.classList.toggle("active", isUrl);
+    el.tabText.classList.toggle("active", !isUrl);
+    el.tabUrl.setAttribute("aria-selected", String(isUrl));
+    el.tabText.setAttribute("aria-selected", String(!isUrl));
+
+    el.urlInputGroup.classList.toggle("hidden", !isUrl);
+    el.textInputGroup.classList.toggle("hidden", isUrl);
+    el.extractModeField.classList.toggle("hidden", !isUrl);
+
+    el.urlInput.required = isUrl;
+  }
+
+  async function runTranslation(extractOnlyFlag) {
+    hideError();
+
+    const extractOnly = extractOnlyFlag === true;
+    const sourceLang = el.sourceLang.value;
+    const targetLang = el.targetLang.value;
+    const style = el.translateStyle ? el.translateStyle.value : "novel";
+    const glossary = loadGlossary();
+    const geminiApiKey = el.geminiKeyInput.value.trim();
+
+    if (activeMode === "url") {
+      const url = el.urlInput.value.trim();
+      if (!url) {
+        showError("กรุณาวางลิงก์ที่ต้องการแปล");
+        return;
+      }
+      setLoading(true, extractOnly ? "กำลังดึงข้อความต้นฉบับจากลิงก์..." : "กำลังเปิดลิงก์ ดึงข้อความ และแปลภาษา...");
+      try {
+        const resp = await fetch("/api/translate-url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: url,
+            sourceLang: sourceLang,
+            targetLang: targetLang,
+            mode: el.extractMode.value,
+            style: style,
+            extractOnly: extractOnly,
+            glossary: glossary,
+            geminiApiKey: geminiApiKey
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.error || "ไม่สามารถแปลลิงก์นี้ได้");
+        }
+        renderResult(data, true);
+        saveHistory({
+          url: data.sourceUrl || url,
+          title: data.translatedTitle || data.title || url,
+          targetLang: targetLang,
+          time: new Date().toLocaleString("th-TH")
+        });
+      } catch (err) {
+        showError(err.message || "เกิดข้อผิดพลาดในการเชื่อมต่อ");
+      } finally {
+        setLoading(false);
+      }
+    } else {
+      const text = el.directTextInput.value.trim();
+      if (!text) {
+        showError("กรุณาใส่ข้อความที่ต้องการแปล");
+        return;
+      }
+      setLoading(true, "กำลังแปลข้อความ...");
+      try {
+        const resp = await fetch("/api/translate-text", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: text,
+            sourceLang: sourceLang,
+            targetLang: targetLang,
+            style: style,
+            glossary: glossary,
+            geminiApiKey: geminiApiKey
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.error || "แปลข้อความไม่สำเร็จ");
+        }
+        renderResult(data, false);
+      } catch (err) {
+        showError(err.message || "เกิดข้อผิดพลาดในการเชื่อมต่อ");
+      } finally {
+        setLoading(false);
+      }
+    }
+  }
+
+  function renderResult(data, hasUrl) {
+    currentResult = data;
+    currentHasUrl = Boolean(hasUrl);
+    el.resultSection.classList.remove("hidden");
+
+    const rules = loadGlossary();
+    if (currentHasUrl) {
+      const displayTitle = applyGlossary(data.translatedTitle || data.title || "ผลการแปลจากลิงก์", rules);
+      el.resultTranslatedTitle.textContent = displayTitle;
+      el.resultOriginalTitle.textContent = data.title && data.translatedTitle && data.title !== data.translatedTitle
+        ? "หัวข้อเดิม: " + data.title
+        : "";
+      el.sourceLinkAnchor.href = data.sourceUrl || "#";
+      el.sourceLinkAnchor.classList.remove("hidden");
+    } else {
+      el.resultTranslatedTitle.textContent = "ผลการแปลข้อความ";
+      el.resultOriginalTitle.textContent = "";
+      el.sourceLinkAnchor.classList.add("hidden");
+    }
+
+    el.badgeLang.textContent = "ภาษา: " + (data.detectedLang || "auto") + " → " + (data.targetLang || "th");
+    el.badgeEngine.textContent = "ระบบ: " + (data.engine || "Google Translate");
+    const stats = data.stats || {};
+    const sec = stats.elapsedMs ? (stats.elapsedMs / 1000).toFixed(2) : "0.00";
+    el.badgeStats.textContent = (stats.paragraphCount || 0) + " ย่อหน้า · " + (stats.charCount || 0) + " ตัวอักษร · " + sec + " วิ";
+
+    el.sideBySideView.innerHTML = "";
+    el.translatedOnlyView.innerHTML = "";
+
+    const paragraphs = Array.isArray(data.paragraphs) ? data.paragraphs : [];
+    paragraphs.forEach(function (pair) {
+      const replacedText = applyGlossary(pair.translated || "", rules);
+
+      const card = document.createElement("div");
+      card.className = "para-pair";
+
+      const origCol = document.createElement("div");
+      const origLabel = document.createElement("div");
+      origLabel.className = "para-col-label";
+      origLabel.textContent = "ต้นฉบับ";
+      const origText = document.createElement("div");
+      origText.className = "para-original";
+      origText.textContent = pair.original || "";
+      origCol.appendChild(origLabel);
+      origCol.appendChild(origText);
+
+      const transCol = document.createElement("div");
+      const transLabel = document.createElement("div");
+      transLabel.className = "para-col-label";
+      transLabel.textContent = "คำแปล";
+      const transText = document.createElement("div");
+      transText.className = "para-translated";
+      transText.textContent = replacedText;
+      transCol.appendChild(transLabel);
+      transCol.appendChild(transText);
+
+      card.appendChild(origCol);
+      card.appendChild(transCol);
+      el.sideBySideView.appendChild(card);
+
+      const node = createWebLayoutElement(replacedText, pair.tag || "p");
+      if (node) {
+        el.translatedOnlyView.appendChild(node);
+      }
+    });
+
+    setResultView("only");
+    updateChapterNavButtons(currentHasUrl ? data : null);
+  }
+
+  function rerenderCurrentResult() {
+    if (!currentResult) return;
+    renderResult(currentResult, currentHasUrl);
+  }
+
+  function loadGlossary() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_GLOSSARY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_e) {
+      return [];
+    }
+  }
+
+  function saveGlossary(rules) {
+    localStorage.setItem(STORAGE_KEY_GLOSSARY, JSON.stringify(rules));
+  }
+
+  function addGlossaryRule() {
+    const from = el.glossaryFromInput.value.trim();
+    const to = el.glossaryToInput.value.trim();
+    if (!from) return;
+
+    const rules = loadGlossary().filter(function (r) { return r.from !== from; });
+    rules.push({ from: from, to: to });
+    saveGlossary(rules);
+
+    el.glossaryFromInput.value = "";
+    el.glossaryToInput.value = "";
+    el.glossaryFromInput.focus();
+
+    renderGlossary();
+    rerenderCurrentResult();
+  }
+
+  function removeGlossaryRule(from) {
+    const rules = loadGlossary().filter(function (r) { return r.from !== from; });
+    saveGlossary(rules);
+    renderGlossary();
+    rerenderCurrentResult();
+  }
+
+  function renderGlossary() {
+    const rules = loadGlossary();
+    el.toggleGlossaryBtn.textContent = rules.length > 0 ? "✏️ แก้คำ (" + rules.length + ")" : "✏️ แก้คำ";
+    el.glossaryList.innerHTML = "";
+
+    rules.forEach(function (rule) {
+      const chip = document.createElement("span");
+      chip.className = "glossary-chip";
+
+      const text = document.createElement("span");
+      text.textContent = rule.from + " → " + rule.to;
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "glossary-chip-del";
+      del.textContent = "×";
+      del.title = "ลบคำนี้";
+      del.addEventListener("click", function () {
+        removeGlossaryRule(rule.from);
+      });
+
+      chip.appendChild(text);
+      chip.appendChild(del);
+      el.glossaryList.appendChild(chip);
+    });
+  }
+
+  function applyGlossary(text, rules) {
+    if (!text || !Array.isArray(rules) || rules.length === 0) return text;
+    const sorted = rules.slice().sort(function (a, b) {
+      return (b.from || "").length - (a.from || "").length;
+    });
+    let out = text;
+    sorted.forEach(function (rule) {
+      if (rule.from) {
+        out = out.split(rule.from).join(rule.to || "");
+      }
+    });
+    return out;
+  }
+
+  function updateChapterNavButtons(data) {
+    const prevUrl = data && data.prevUrl ? data.prevUrl : "";
+    const nextUrl = data && data.nextUrl ? data.nextUrl : "";
+    const hasAny = Boolean(prevUrl || nextUrl);
+
+    el.prevChapterTopBtn.classList.toggle("hidden", !prevUrl);
+    el.nextChapterTopBtn.classList.toggle("hidden", !nextUrl);
+
+    el.chapterNavBottom.classList.toggle("hidden", !hasAny);
+    el.prevChapterBottomBtn.disabled = !prevUrl;
+    el.nextChapterBottomBtn.disabled = !nextUrl;
+    el.prevChapterBottomBtn.title = prevUrl || "ไม่พบลิงก์ตอนก่อนหน้า";
+    el.nextChapterBottomBtn.title = nextUrl || "ไม่พบลิงก์ตอนต่อไป";
+  }
+
+  function goToChapterUrl(targetUrl) {
+    if (!targetUrl) return;
+    switchInputTab("url");
+    el.urlInput.value = targetUrl;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    runTranslation(false);
+  }
+
+  function createWebLayoutElement(text, tag) {
+    const clean = (text || "").trim();
+    if (!clean) return null;
+
+    const norm = (tag || "p").toLowerCase();
+    let elem;
+    if (norm === "h1") {
+      elem = document.createElement("h2");
+      elem.className = "web-h1";
+    } else if (norm === "h2") {
+      elem = document.createElement("h3");
+      elem.className = "web-h2";
+    } else if (norm === "h3" || norm === "h4" || norm === "h5" || norm === "h6") {
+      elem = document.createElement("h4");
+      elem.className = "web-h3";
+    } else if (norm === "li") {
+      elem = document.createElement("div");
+      elem.className = "web-li";
+    } else if (norm === "blockquote") {
+      elem = document.createElement("blockquote");
+      elem.className = "web-quote";
+    } else if (norm === "pre") {
+      elem = document.createElement("pre");
+      elem.className = "web-pre";
+    } else {
+      elem = document.createElement("p");
+      elem.className = "web-p";
+    }
+    elem.textContent = clean;
+    return elem;
+  }
+
+  function setResultView(view) {
+    const isSide = view === "side";
+    el.viewSideBtn.classList.toggle("active", isSide);
+    el.viewOnlyBtn.classList.toggle("active", !isSide);
+    el.sideBySideView.classList.toggle("hidden", !isSide);
+    el.translatedOnlyView.classList.toggle("hidden", isSide);
+    el.resultOriginalTitle.classList.toggle("hidden", !isSide || !el.resultOriginalTitle.textContent);
+  }
+
+  function fallbackCopyText(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "0";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (_e) {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  async function copyToClipboard(text, btn) {
+    if (!text) {
+      showError("ไม่มีข้อความสำหรับคัดลอก");
+      return;
+    }
+
+    let copied = false;
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch (_err) {
+        copied = fallbackCopyText(text);
+      }
+    } else {
+      copied = fallbackCopyText(text);
+    }
+
+    if (copied) {
+      const old = btn.textContent;
+      btn.textContent = "✅ คัดลอกแล้ว!";
+      setTimeout(function () { btn.textContent = old; }, 1600);
+    } else {
+      showError("เบราว์เซอร์บล็อกการคัดลอกอัตโนมัติ กรุณากด Ctrl+C เพื่อคัดลอก");
+    }
+  }
+
+  async function copyTranslated() {
+    if (!currentResult) return;
+    await copyToClipboard(buildPlainTranslationText(currentResult), el.copyTranslatedBtn);
+  }
+
+  async function copyOriginal() {
+    if (!currentResult) return;
+    await copyToClipboard(buildPlainOriginalText(currentResult), el.copyOriginalBtn);
+  }
+
+  function downloadResultTxt() {
+    if (!currentResult) return;
+    const text = buildPlainTranslationText(currentResult);
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "translated-link.txt";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  function buildPlainText(data, useOriginal) {
+    const rules = useOriginal ? [] : loadGlossary();
+    const parts = [];
+    const title = useOriginal ? data.title : data.translatedTitle;
+    if (title) parts.push(useOriginal ? title : applyGlossary(title, rules));
+
+    const items = Array.isArray(data.paragraphs) ? data.paragraphs : [];
+    if (items.length > 0) {
+      if (parts.length > 0) parts.push("");
+      items.forEach(function (pair) {
+        const raw = ((useOriginal ? pair.original : pair.translated) || "").trim();
+        const text = useOriginal ? raw : applyGlossary(raw, rules);
+        if (!text) return;
+        parts.push(pair.tag === "li" ? "• " + text : text);
+      });
+    } else {
+      const fullText = useOriginal ? data.fullOriginal : data.fullTranslated;
+      if (fullText) {
+        if (parts.length > 0) parts.push("");
+        parts.push(useOriginal ? fullText : applyGlossary(fullText, rules));
+      }
+    }
+    return parts.join("\n\n");
+  }
+
+  function buildPlainTranslationText(data) {
+    return buildPlainText(data, false);
+  }
+
+  function buildPlainOriginalText(data) {
+    return buildPlainText(data, true);
+  }
+
+  function saveHistory(entry) {
+    let list = loadHistory();
+    list = list.filter(function (item) {
+      return !(item.url === entry.url && item.targetLang === entry.targetLang);
+    });
+    list.unshift(entry);
+    if (list.length > 10) list = list.slice(0, 10);
+    localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(list));
+    renderHistory();
+  }
+
+  function loadHistory() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_HISTORY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_e) {
+      return [];
+    }
+  }
+
+  function renderHistory() {
+    const list = loadHistory();
+    el.historyList.innerHTML = "";
+    if (list.length === 0) {
+      el.historySection.classList.add("hidden");
+      return;
+    }
+
+    el.historySection.classList.remove("hidden");
+    list.forEach(function (item) {
+      const li = document.createElement("li");
+      li.className = "history-item";
+
+      const left = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "history-title";
+      title.textContent = item.title || item.url;
+      const url = document.createElement("div");
+      url.className = "history-url";
+      url.textContent = item.url;
+      left.appendChild(title);
+      left.appendChild(url);
+
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = "→ " + item.targetLang;
+
+      li.appendChild(left);
+      li.appendChild(badge);
+      li.addEventListener("click", function () {
+        switchInputTab("url");
+        el.urlInput.value = item.url;
+        el.targetLang.value = item.targetLang;
+        runTranslation(false);
+      });
+
+      el.historyList.appendChild(li);
+    });
+  }
+
+  function setLoading(isLoading, message) {
+    el.translateBtn.disabled = isLoading;
+    if (el.extractOnlyBtn) el.extractOnlyBtn.disabled = isLoading;
+    el.translateTextBtn.disabled = isLoading;
+    el.statusBanner.classList.toggle("hidden", !isLoading);
+    if (message) el.statusText.textContent = message;
+  }
+
+  function showError(message) {
+    el.errorText.textContent = message;
+    el.errorBanner.classList.remove("hidden");
+    if (message && (message.indexOf("429") >= 0 || message.indexOf("401") >= 0 || message.indexOf("403") >= 0 || message.indexOf("Key") >= 0)) {
+      el.settingsPanel.classList.remove("hidden");
+    }
+  }
+
+  function hideError() {
+    el.errorBanner.classList.add("hidden");
+  }
+
+  init();
+})();
