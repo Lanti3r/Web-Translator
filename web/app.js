@@ -48,6 +48,7 @@
     viewOnlyBtn: document.getElementById("viewOnlyBtn"),
     sideBySideView: document.getElementById("sideBySideView"),
     translatedOnlyView: document.getElementById("translatedOnlyView"),
+    copyOriginalBtn: document.getElementById("copyOriginalBtn"),
     copyTranslatedBtn: document.getElementById("copyTranslatedBtn"),
     downloadTxtBtn: document.getElementById("downloadTxtBtn"),
     toggleGlossaryBtn: document.getElementById("toggleGlossaryBtn"),
@@ -142,6 +143,7 @@
     el.viewSideBtn.addEventListener("click", function () { setResultView("side"); });
     el.viewOnlyBtn.addEventListener("click", function () { setResultView("only"); });
 
+    el.copyOriginalBtn.addEventListener("click", copyOriginal);
     el.copyTranslatedBtn.addEventListener("click", copyTranslated);
     el.downloadTxtBtn.addEventListener("click", downloadResultTxt);
     el.toggleGlossaryBtn.addEventListener("click", function () {
@@ -499,17 +501,26 @@
     el.resultOriginalTitle.classList.toggle("hidden", !isSide || !el.resultOriginalTitle.textContent);
   }
 
-  async function copyTranslated() {
-    if (!currentResult) return;
-    const text = buildPlainTranslationText(currentResult);
+  async function copyToClipboard(text, btn) {
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
-      const old = el.copyTranslatedBtn.textContent;
-      el.copyTranslatedBtn.textContent = "✅ คัดลอกแล้ว!";
-      setTimeout(function () { el.copyTranslatedBtn.textContent = old; }, 1600);
+      const old = btn.textContent;
+      btn.textContent = "✅ คัดลอกแล้ว!";
+      setTimeout(function () { btn.textContent = old; }, 1600);
     } catch (_err) {
       showError("ไม่สามารถคัดลอกอัตโนมัติได้");
     }
+  }
+
+  async function copyTranslated() {
+    if (!currentResult) return;
+    await copyToClipboard(buildPlainTranslationText(currentResult), el.copyTranslatedBtn);
+  }
+
+  async function copyOriginal() {
+    if (!currentResult) return;
+    await copyToClipboard(buildPlainOriginalText(currentResult), el.copyOriginalBtn);
   }
 
   function downloadResultTxt() {
@@ -526,23 +537,37 @@
     URL.revokeObjectURL(url);
   }
 
-  function buildPlainTranslationText(data) {
-    const rules = loadGlossary();
+  function buildPlainText(data, useOriginal) {
+    const rules = useOriginal ? [] : loadGlossary();
     const parts = [];
-    if (data.translatedTitle) parts.push(applyGlossary(data.translatedTitle, rules));
+    const title = useOriginal ? data.title : data.translatedTitle;
+    if (title) parts.push(useOriginal ? title : applyGlossary(title, rules));
+
     const items = Array.isArray(data.paragraphs) ? data.paragraphs : [];
     if (items.length > 0) {
       if (parts.length > 0) parts.push("");
       items.forEach(function (pair) {
-        const text = applyGlossary((pair.translated || "").trim(), rules);
+        const raw = ((useOriginal ? pair.original : pair.translated) || "").trim();
+        const text = useOriginal ? raw : applyGlossary(raw, rules);
         if (!text) return;
         parts.push(pair.tag === "li" ? "• " + text : text);
       });
-    } else if (data.fullTranslated) {
-      if (parts.length > 0) parts.push("");
-      parts.push(applyGlossary(data.fullTranslated, rules));
+    } else {
+      const fullText = useOriginal ? data.fullOriginal : data.fullTranslated;
+      if (fullText) {
+        if (parts.length > 0) parts.push("");
+        parts.push(useOriginal ? fullText : applyGlossary(fullText, rules));
+      }
     }
     return parts.join("\n\n");
+  }
+
+  function buildPlainTranslationText(data) {
+    return buildPlainText(data, false);
+  }
+
+  function buildPlainOriginalText(data) {
+    return buildPlainText(data, true);
   }
 
   function saveHistory(entry) {
@@ -616,7 +641,7 @@
   function showError(message) {
     el.errorText.textContent = message;
     el.errorBanner.classList.remove("hidden");
-    if (message && message.indexOf("429") >= 0) {
+    if (message && (message.indexOf("429") >= 0 || message.indexOf("401") >= 0 || message.indexOf("403") >= 0 || message.indexOf("Key") >= 0)) {
       el.settingsPanel.classList.remove("hidden");
     }
   }
