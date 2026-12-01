@@ -329,7 +329,6 @@ function extractChapterNav(html, currentUrl) {
   return { prevUrl: prevUrl || '', nextUrl: nextUrl || '' };
 }
 
-// Normalize glossary from either Array [{from, to}] or Object {k: v}
 function normalizeGlossary(glossaryInput) {
   const rules = [];
   if (Array.isArray(glossaryInput)) {
@@ -358,7 +357,6 @@ function applyGlossary(text, rules) {
   return result;
 }
 
-// Light cleanup for machine translation fallback
 function polishThaiText(text) {
   if (!text) return text;
   return text
@@ -368,7 +366,6 @@ function polishThaiText(text) {
     .trim();
 }
 
-// Fast batched Google Translate (reduces 80 requests to ~4 batched requests)
 async function translateWithGoogle(texts, targetLang = 'th', sourceLang = 'auto') {
   const results = new Array(texts.length);
   const uncachedIndices = [];
@@ -387,7 +384,6 @@ async function translateWithGoogle(texts, targetLang = 'th', sourceLang = 'auto'
     }
   }
 
-  // Group uncached into batches of max ~1400 chars and max 15 items
   const batches = [];
   let curBatch = [];
   let curLen = 0;
@@ -413,7 +409,6 @@ async function translateWithGoogle(texts, targetLang = 'th', sourceLang = 'auto'
       continue;
     }
 
-    // Use double newline separator which Google preserves cleanly
     const combined = batch.map(idx => texts[idx].replace(/\r?\n+/g, ' ')).join('\n\n');
     const combinedTrans = await googleTranslateSingle(combined, targetLang, sourceLang);
     const parts = combinedTrans.split(/\n{2,}/);
@@ -426,7 +421,6 @@ async function translateWithGoogle(texts, targetLang = 'th', sourceLang = 'auto'
         results[idx] = polished;
       }
     } else {
-      // Mismatch fallback to single requests for this batch
       for (const idx of batch) {
         const translated = await googleTranslateSingle(texts[idx], targetLang, sourceLang);
         const polished = targetLang === 'th' ? polishThaiText(translated) : translated;
@@ -503,7 +497,6 @@ async function translateWithSimplyTranslate(texts, targetLang = 'th', sourceLang
   return results;
 }
 
-// Build rich AI literary translator system prompt
 function buildNovelPrompt(targetLang, style, glossaryRules, expectedCount, contextPairs) {
   const langName = targetLang === 'th' ? 'ภาษาไทย' : targetLang;
 
@@ -538,7 +531,6 @@ Return ONLY a valid JSON object of the form { "translations": [ ... ] } with EXA
   return systemPrompt;
 }
 
-// Detect LLM Provider by key prefix
 function getProviderInfo(apiKey) {
   if (apiKey.startsWith('gsk_')) {
     return {
@@ -553,8 +545,8 @@ function getProviderInfo(apiKey) {
       name: 'OpenRouter AI (Free LLM)',
       type: 'openai-compat',
       url: 'https://openrouter.ai/api/v1/chat/completions',
-      model: 'google/gemini-2.0-flash-exp:free',
-      fallbackModels: ['qwen/qwen-2.5-72b-instruct:free', 'meta-llama/llama-3.3-70b-instruct:free']
+      model: 'openrouter/free',
+      fallbackModels: ['google/gemma-3-27b-it:free', 'meta-llama/llama-3.2-3b-instruct:free']
     };
   }
   if (apiKey.startsWith('csk-')) {
@@ -642,13 +634,29 @@ async function callGeminiAPI(apiKey, model, systemPrompt, userPayload) {
 }
 
 function parseTranslationsJson(rawText) {
-  const clean = rawText
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/, '')
-    .replace(/```\s*$/, '')
+  let clean = (rawText || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/```json\s*/gi, '')
+    .replace(/```\s*/g, '')
     .trim();
 
-  const parsed = JSON.parse(clean);
+  let parsed = null;
+  try {
+    parsed = JSON.parse(clean);
+  } catch {
+    const firstObj = clean.indexOf('{');
+    const lastObj = clean.lastIndexOf('}');
+    const firstArr = clean.indexOf('[');
+    const lastArr = clean.lastIndexOf(']');
+    if (firstObj >= 0 && lastObj > firstObj) {
+      parsed = JSON.parse(clean.slice(firstObj, lastObj + 1));
+    } else if (firstArr >= 0 && lastArr > firstArr) {
+      parsed = JSON.parse(clean.slice(firstArr, lastArr + 1));
+    } else {
+      throw new Error('Could not parse JSON from AI response');
+    }
+  }
+
   if (Array.isArray(parsed)) return parsed;
   if (parsed && Array.isArray(parsed.translations)) return parsed.translations;
   if (parsed && typeof parsed === 'object') {
@@ -658,12 +666,10 @@ function parseTranslationsJson(rawText) {
   throw new Error('Invalid JSON structure from AI');
 }
 
-// Context-aware Chunked AI Translation
 async function translateWithLLM(texts, apiKey, targetLang = 'th', style = 'novel', glossaryRules = []) {
   const provider = getProviderInfo(apiKey);
   const results = new Array(texts.length);
 
-  // Split into manageable chunks of 14 paragraphs / max 3200 chars
   const chunks = [];
   let curIndices = [];
   let curChars = 0;
@@ -675,7 +681,6 @@ async function translateWithLLM(texts, apiKey, targetLang = 'th', style = 'novel
       continue;
     }
     const cacheKey = `ai:${provider.name}:${style}:${targetLang}:${t}`;
-    // Only use cache if no glossary changed or handle glossary post-apply
     if (glossaryRules.length === 0 && translationCache.has(cacheKey)) {
       results[i] = translationCache.get(cacheKey);
       continue;
@@ -717,13 +722,11 @@ async function translateWithLLM(texts, apiKey, targetLang = 'th', style = 'novel
             activeModel = modelCandidate;
             break;
           } else if (Array.isArray(translatedChunk) && translatedChunk.length > 0) {
-            // Length mismatch: retry once, or pad on 2nd attempt
             if (attempt === 1) break;
             translatedChunk = null;
           }
         } catch (err) {
           lastErr = err;
-          // If auth or billing error (401/403), don't waste retries on same model
           if (err.message && (err.message.includes('(401)') || err.message.includes('(403)'))) {
             break;
           }
@@ -736,7 +739,6 @@ async function translateWithLLM(texts, apiKey, targetLang = 'th', style = 'novel
       throw lastErr || new Error('AI translation failed for chunk');
     }
 
-    // Store results and update sliding context window (last 2 pairs)
     const nextContext = [];
     for (let j = 0; j < chunkIndices.length; j++) {
       const origIdx = chunkIndices[j];
@@ -759,7 +761,6 @@ async function translateWithLLM(texts, apiKey, targetLang = 'th', style = 'novel
   return { translations: results, engine: usedEngineName };
 }
 
-// HTTP Server
 const server = http.createServer(async (req, res) => {
   const parsedUrl = url.parse(req.url, true);
   const pathname = parsedUrl.pathname;
@@ -821,7 +822,6 @@ const server = http.createServer(async (req, res) => {
           translated = llmRes.translations;
           engine = llmRes.engine;
         } catch (llmErr) {
-          // If the user manually entered a key in UI, report the error clearly instead of silently giving robotic translation
           if (userApiKey) {
             return sendJson(res, 502, {
               error: `เชื่อมต่อ AI ไม่สำเร็จ (${llmErr.message}) — กรุณาตรวจสอบ Key ใน ⚙️ ตั้งค่าเพิ่มเติม หรือกดล้าง Key เพื่อใช้ Google แปลแทน`
