@@ -2,9 +2,9 @@
  * Link Translator Cloud Server (Node.js 18+)
  * Features:
  * - Multi-provider Free AI Novel Translation: Groq (gsk_), OpenRouter (sk-or-), Cerebras (csk_), Gemini (AIza)
+ * - Smart OpenRouter Fast Free Model Selector (avoids slow reasoning/thinking models automatically)
  * - Supports Render Environment Variables: AI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY
- * - Context-aware chunked translation (maintains character pronouns, tone, and glossary across the chapter)
- * - Fast batched Google Translate + SimplyTranslate fallback when no AI key is provided
+ * - Context-aware parallel chunked translation + custom glossary
  */
 
 const http = require('http');
@@ -15,7 +15,6 @@ const url = require('url');
 const PORT = process.env.PORT || 8765;
 const WEB_ROOT = path.join(__dirname, 'web');
 
-// Translation Cache
 const translationCache = new Map();
 
 function sendJson(res, statusCode, data) {
@@ -497,25 +496,24 @@ async function translateWithSimplyTranslate(texts, targetLang = 'th', sourceLang
   return results;
 }
 
-function buildNovelPrompt(targetLang, style, glossaryRules, expectedCount, contextPairs) {
+function buildNovelPrompt(targetLang, style, glossaryRules, itemCount, contextOriginals) {
   const langName = targetLang === 'th' ? 'ภาษาไทย' : targetLang;
 
   let systemPrompt;
   if (style === 'novel' && targetLang === 'th') {
     systemPrompt = `คุณคือนักแปลนิยายและไลท์โนเวลมืออาชีพระดับแนวหน้าของไทย (เชี่ยวชาญนิยายแฟนตาซี แอคชั่น ระบบ/เกม เกาหลี-ญี่ปุ่น)
-ภารกิจของคุณคือแปลย่อหน้าต้นฉบับที่ได้รับ ให้เป็นภาษาไทยที่อ่านสนุก ลื่นไหล สละสลวยเหมือนนิยายแปลไทยคุณภาพสูงจากสำนักพิมพ์
+ภารกิจของคุณคือแปลข้อความจาก JSON object ที่มีเลขกำกับ ("0", "1", ...) จำนวน ${itemCount} ย่อหน้า ให้เป็นภาษาไทยที่อ่านสนุก ลื่นไหล สละสลวยเหมือนนิยายแปลไทยคุณภาพสูงจากสำนักพิมพ์
 
 กฎเหล็กในการแปลนิยาย (ห้ามแปลทื่อแบบ Google Translate เด็ดขาด):
 1. **เรียบเรียงประโยคใหม่ให้เป็นธรรมชาติแบบภาษาไทย**: แปลเอาความหมาย อารมณ์ และจังหวะการเล่าเรื่อง ไม่ต้องเรียงคำตามไวยากรณ์อังกฤษ
-2. **การละประธานและสรรพนาม**: ภาษาไทยไม่นิยมใส่คำว่า "ของเขา", "ของเธอ", "มัน", "ฉัน" ซ้ำๆ ทุกประโยค หากบริบทชัดเจนอยู่แล้วให้ละประธานหรือใช้คำเชื่อมให้ลื่นไหล และเลือกสรรพนามให้เหมาะกับตัวละคร/บรรยากาศเรื่อง (เช่น ข้า/เจ้า, ฉัน/นาย, ผม/คุณ, ท่าน/พี่/น้อง) และใช้ให้คงที่สม่ำเสมอ
+2. **การละประธานและสรรพนาม**: ภาษาไทยไม่นิยมใส่คำว่า "ของเขา", "ของเธอ", "มัน", "ฉัน" ซ้ำๆ ทุกประโยค หากบริบทชัดเจนอยู่แล้วให้ละประธานหรือใช้คำเชื่อมให้ลื่นไหล เลือกสรรพนามให้เหมาะกับตัวละครและบรรยากาศเรื่อง (เช่น ข้า/เจ้า, ฉัน/นาย, ผม/คุณ, ท่าน/พี่/น้อง)
 3. **บทสนทนาและอารมณ์ตัวละคร**: บทพูดในเครื่องหมายคำพูด (“...”) ต้องฟังดูเป็นธรรมชาติเหมือนคนพูดจริงๆ มีคำลงท้ายและอารมณ์สมจริง (เช่น "งั้นเหรอ", "บ้าเอ๊ย", "หา?!", "ใจเย็นน่า", "รีบไปเถอะ")
 4. **หน้าต่างระบบและคำศัพท์แฟนตาซี**: ข้อความหน้าต่างสถานะ/สกิล/ระบบ เช่น [System], [Quest] ให้แปลเป็นสำนวนเกม/นิยายแฟนตาซีไทยที่กระชับและเท่
-5. **ความถูกต้องของจำนวนย่อหน้า**: คุณจะได้รับข้อความแบบ JSON object ที่มี key "paragraphs" จำนวน ${expectedCount} ย่อหน้า ต้องตอบกลับเป็น JSON object รูปแบบ { "translations": [ ... ] } ที่มีจำนวนสมาชิกตรงกันเป๊ะคือ ${expectedCount} รายการ ตามลำดับเดิม ห้ามรวมย่อหน้าหรือข้ามย่อหน้าเด็ดขาด`;
+5. **รูปแบบผลลัพธ์**: ตอบกลับเป็น JSON object เท่านั้น โดยใช้เลข key เดิมเป๊ะๆ ครบทุกข้อ (เช่น { "0": "คำแปลข้อ 0", "1": "คำแปลข้อ 1" }) ห้ามรวมย่อหน้าและห้ามใส่ข้อความนอก JSON`;
   } else {
-    systemPrompt = `You are a professional literary translator. Translate the given array of paragraphs into natural, fluent ${langName}.
+    systemPrompt = `You are a professional literary translator. Translate every numbered entry in the input JSON object into natural, fluent ${langName}.
 Preserve tone, meaning, and formatting.
-You will receive a JSON object with "paragraphs" containing ${expectedCount} items.
-Return ONLY a valid JSON object of the form { "translations": [ ... ] } with EXACTLY ${expectedCount} translated strings in the exact same order.`;
+Return ONLY a valid JSON object using the exact same numeric string keys ("0", "1", ...) for all ${itemCount} entries.`;
   }
 
   if (glossaryRules && glossaryRules.length > 0) {
@@ -523,12 +521,53 @@ Return ONLY a valid JSON object of the form { "translations": [ ... ] } with EXA
       glossaryRules.map(r => `- "${r.from}" -> "${r.to}"`).join('\n');
   }
 
-  if (contextPairs && contextPairs.length > 0) {
-    systemPrompt += `\n\nบริบทต่อเนื่องจากย่อหน้าก่อนหน้า (ไว้อ่านทำความเข้าใจอารมณ์ สรรพนาม และชื่อตัวละคร ห้ามนำไปรวมในผลลัพธ์):\n` +
-      contextPairs.map(p => `Original: ${p.orig}\nTranslated: ${p.trans}`).join('\n---\n');
+  if (contextOriginals && contextOriginals.length > 0) {
+    systemPrompt += `\n\nบริบทต่อเนื่องก่อนหน้า (ไว้อ่านทำความเข้าใจสถานการณ์เท่านั้น ห้ามแปลและห้ามใส่ในผลลัพธ์):\n` +
+      contextOriginals.join('\n');
   }
 
   return systemPrompt;
+}
+
+let cachedOpenRouterFreeModels = null;
+let cachedOpenRouterTime = 0;
+
+async function getFastOpenRouterFreeModels() {
+  const now = Date.now();
+  if (cachedOpenRouterFreeModels && now - cachedOpenRouterTime < 3600 * 1000) {
+    return cachedOpenRouterFreeModels;
+  }
+  try {
+    const resp = await fetchWithTimeout('https://openrouter.ai/api/v1/models', {}, 6000);
+    if (resp.ok) {
+      const json = await resp.json();
+      const list = Array.isArray(json.data) ? json.data : [];
+      const freeModels = list
+        .filter(m => m && typeof m.id === 'string' && m.id.endsWith(':free'))
+        .filter(m => !/(r1|thinking|reasoning|qwq|vl|vision|coder|math)/i.test(m.id))
+        .map(m => m.id);
+
+      const score = id => {
+        const l = id.toLowerCase();
+        if (l.includes('gemma-4') || l.includes('gemma-3-27b') || l.includes('gemini')) return 100;
+        if (l.includes('qwen') && (l.includes('32b') || l.includes('72b') || l.includes('30b'))) return 90;
+        if (l.includes('llama-3.3-70b') || l.includes('llama-4')) return 85;
+        if (l.includes('gemma') || l.includes('qwen') || l.includes('mistral')) return 75;
+        if (l.includes('llama')) return 70;
+        return 50;
+      };
+      freeModels.sort((a, b) => score(b) - score(a));
+
+      const top = freeModels.slice(0, 3);
+      top.push('openrouter/free');
+      cachedOpenRouterFreeModels = Array.from(new Set(top));
+      cachedOpenRouterTime = now;
+      return cachedOpenRouterFreeModels;
+    }
+  } catch {
+    // Fallback to openrouter/free auto-router
+  }
+  return ['openrouter/free'];
 }
 
 function getProviderInfo(apiKey) {
@@ -565,7 +604,17 @@ function getProviderInfo(apiKey) {
   };
 }
 
-async function callOpenAICompat(endpoint, apiKey, model, systemPrompt, userPayload) {
+async function fetchWithTimeout(resource, options, timeoutMs = 25000) {
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(resource, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(id);
+  }
+}
+
+async function callOpenAICompat(endpoint, apiKey, model, systemPrompt, userPayload, expectedCount) {
   const headers = {
     'Authorization': `Bearer ${apiKey}`,
     'Content-Type': 'application/json'
@@ -588,11 +637,11 @@ async function callOpenAICompat(endpoint, apiKey, model, systemPrompt, userPaylo
     bodyObj.response_format = { type: 'json_object' };
   }
 
-  const resp = await fetch(endpoint, {
+  const resp = await fetchWithTimeout(endpoint, {
     method: 'POST',
     headers,
     body: JSON.stringify(bodyObj)
-  });
+  }, 25000);
 
   if (!resp.ok) {
     const errText = await resp.text();
@@ -603,12 +652,12 @@ async function callOpenAICompat(endpoint, apiKey, model, systemPrompt, userPaylo
   const raw = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
   if (!raw) throw new Error('Empty response from AI API');
 
-  return parseTranslationsJson(raw);
+  return parseTranslationsMap(raw, expectedCount);
 }
 
-async function callGeminiAPI(apiKey, model, systemPrompt, userPayload) {
+async function callGeminiAPI(apiKey, model, systemPrompt, userPayload, expectedCount) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-  const resp = await fetch(endpoint, {
+  const resp = await fetchWithTimeout(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -619,7 +668,7 @@ async function callGeminiAPI(apiKey, model, systemPrompt, userPayload) {
         responseMimeType: 'application/json'
       }
     })
-  });
+  }, 25000);
 
   if (!resp.ok) {
     const errText = await resp.text();
@@ -630,10 +679,10 @@ async function callGeminiAPI(apiKey, model, systemPrompt, userPayload) {
   const raw = data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts[0].text;
   if (!raw) throw new Error('Empty response from Gemini API');
 
-  return parseTranslationsJson(raw);
+  return parseTranslationsMap(raw, expectedCount);
 }
 
-function parseTranslationsJson(rawText) {
+function parseTranslationsMap(rawText, expectedCount) {
   let clean = (rawText || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/```json\s*/gi, '')
@@ -659,10 +708,27 @@ function parseTranslationsJson(rawText) {
 
   if (Array.isArray(parsed)) return parsed;
   if (parsed && Array.isArray(parsed.translations)) return parsed.translations;
-  if (parsed && typeof parsed === 'object') {
-    const values = Object.values(parsed);
+
+  const mapSource = (parsed && parsed.translations && typeof parsed.translations === 'object' && !Array.isArray(parsed.translations))
+    ? parsed.translations
+    : parsed;
+
+  if (mapSource && typeof mapSource === 'object') {
+    const out = new Array(expectedCount);
+    let hitCount = 0;
+    for (let j = 0; j < expectedCount; j++) {
+      const val = mapSource[String(j)] ?? mapSource[j];
+      if (val != null) {
+        out[j] = String(val);
+        hitCount++;
+      }
+    }
+    if (hitCount > 0) return out;
+
+    const values = Object.values(mapSource);
     if (values.length === 1 && Array.isArray(values[0])) return values[0];
   }
+
   throw new Error('Invalid JSON structure from AI');
 }
 
@@ -686,7 +752,7 @@ async function translateWithLLM(texts, apiKey, targetLang = 'th', style = 'novel
       continue;
     }
 
-    if (curIndices.length > 0 && (curIndices.length >= 14 || curChars + t.length > 3200)) {
+    if (curIndices.length > 0 && (curIndices.length >= 32 || curChars + t.length > 6500)) {
       chunks.push(curIndices);
       curIndices = [];
       curChars = 0;
@@ -696,69 +762,79 @@ async function translateWithLLM(texts, apiKey, targetLang = 'th', style = 'novel
   }
   if (curIndices.length > 0) chunks.push(curIndices);
 
-  let recentContext = [];
-  let activeModel = provider.model;
-  let usedEngineName = provider.name;
+  let modelsToTry = Array.from(new Set([provider.model, ...(provider.fallbackModels || [])]));
+  if (apiKey.startsWith('sk-or-')) {
+    const dynamicFree = await getFastOpenRouterFreeModels();
+    modelsToTry = Array.from(new Set([...dynamicFree, 'openrouter/free']));
+  }
+  let usedModelName = modelsToTry[0] || provider.model;
 
-  for (const chunkIndices of chunks) {
-    const chunkTexts = chunkIndices.map(idx => texts[idx]);
-    const userPayload = JSON.stringify({ paragraphs: chunkTexts });
-    const systemPrompt = buildNovelPrompt(targetLang, style, glossaryRules, chunkTexts.length, recentContext);
-
-    let translatedChunk = null;
-    let lastErr = null;
-
-    const modelsToTry = Array.from(new Set([activeModel, ...(provider.fallbackModels || [])]));
-    for (const modelCandidate of modelsToTry) {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          if (provider.type === 'openai-compat') {
-            translatedChunk = await callOpenAICompat(provider.url, apiKey, modelCandidate, systemPrompt, userPayload);
-          } else {
-            translatedChunk = await callGeminiAPI(apiKey, modelCandidate, systemPrompt, userPayload);
-          }
-
-          if (Array.isArray(translatedChunk) && translatedChunk.length === chunkTexts.length) {
-            activeModel = modelCandidate;
-            break;
-          } else if (Array.isArray(translatedChunk) && translatedChunk.length > 0) {
-            if (attempt === 1) break;
-            translatedChunk = null;
-          }
-        } catch (err) {
-          lastErr = err;
-          if (err.message && (err.message.includes('(401)') || err.message.includes('(403)'))) {
-            break;
-          }
-        }
-      }
-      if (translatedChunk && translatedChunk.length === chunkTexts.length) break;
+  async function processChunk(chunkIndices) {
+    const firstIdx = chunkIndices[0];
+    const contextOriginals = [];
+    for (let c = Math.max(0, firstIdx - 2); c < firstIdx; c++) {
+      if (texts[c] && texts[c].trim()) contextOriginals.push(texts[c]);
     }
 
-    if (!translatedChunk || translatedChunk.length === 0) {
+    const inputMap = {};
+    for (let j = 0; j < chunkIndices.length; j++) {
+      inputMap[String(j)] = texts[chunkIndices[j]];
+    }
+    const userPayload = JSON.stringify(inputMap);
+    const systemPrompt = buildNovelPrompt(targetLang, style, glossaryRules, chunkIndices.length, contextOriginals);
+
+    let translatedList = null;
+    let lastErr = null;
+
+    for (const modelCandidate of modelsToTry) {
+      try {
+        if (provider.type === 'openai-compat') {
+          translatedList = await callOpenAICompat(provider.url, apiKey, modelCandidate, systemPrompt, userPayload, chunkIndices.length);
+        } else {
+          translatedList = await callGeminiAPI(apiKey, modelCandidate, systemPrompt, userPayload, chunkIndices.length);
+        }
+        if (Array.isArray(translatedList) && translatedList.some(x => x != null)) {
+          usedModelName = modelCandidate;
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
+        if (err.message && (err.message.includes('(401)') || err.message.includes('(403)'))) {
+          throw err;
+        }
+        if (err.message && err.message.includes('(429)')) {
+          await new Promise(r => setTimeout(r, 1200));
+        }
+      }
+    }
+
+    if (!translatedList || !translatedList.some(x => x != null)) {
       throw lastErr || new Error('AI translation failed for chunk');
     }
 
-    const nextContext = [];
     for (let j = 0; j < chunkIndices.length; j++) {
       const origIdx = chunkIndices[j];
-      const transText = (j < translatedChunk.length && translatedChunk[j] != null)
-        ? String(translatedChunk[j]).trim()
+      const transText = (j < translatedList.length && translatedList[j] != null)
+        ? String(translatedList[j]).trim()
         : texts[origIdx];
 
       results[origIdx] = transText;
       if (glossaryRules.length === 0) {
         translationCache.set(`ai:${provider.name}:${style}:${targetLang}:${texts[origIdx]}`, transText);
       }
-
-      if (j >= chunkIndices.length - 2) {
-        nextContext.push({ orig: texts[origIdx], trans: transText });
-      }
     }
-    recentContext = nextContext;
   }
 
-  return { translations: results, engine: usedEngineName };
+  const concurrency = 3;
+  for (let i = 0; i < chunks.length; i += concurrency) {
+    const batch = chunks.slice(i, i + concurrency);
+    await Promise.all(batch.map(chunk => processChunk(chunk)));
+  }
+
+  const engineLabel = apiKey.startsWith('sk-or-')
+    ? `OpenRouter (${usedModelName.replace(':free', '')})`
+    : provider.name;
+  return { translations: results, engine: engineLabel };
 }
 
 const server = http.createServer(async (req, res) => {
